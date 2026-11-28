@@ -121,6 +121,18 @@ class APIKeyTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["error"]["code"], "revoked_api_key")
 
+    def test_key_of_deleted_owner_stops_working(self):
+        user = get_user_model().objects.create_user("owner", "o@example.com", "pw")
+        self.apikey.owner = user
+        self.apikey.save()
+        headers = {"X-API-Key": self.raw_key}
+        self.assertEqual(self.client.get(RANDOM_URL, headers=headers).status_code, 404)
+        user.delete()
+        self.assertFalse(APIKey.objects.filter(pk=self.apikey.pk).exists())
+        response = self.client.get(RANDOM_URL, headers=headers)
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["error"]["code"], "invalid_api_key")
+
     def test_save_retries_when_prefix_is_taken_at_insert_time(self):
         # The prefix looked free when generated but is taken at save time (race).
         with patch(

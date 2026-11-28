@@ -12,8 +12,10 @@ from django.utils import timezone
 
 class APIKey(models.Model):
     name = models.CharField(max_length=100, help_text="Who or what this key is for")
+    # Null owner means a service key created in the admin. A user's keys are
+    # deleted with the user so they can't outlive it as ownerless keys.
     owner = models.ForeignKey(
-        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE
     )
     prefix = models.CharField(max_length=8, unique=True, editable=False)
     hashed_key = models.CharField(max_length=64, editable=False)
