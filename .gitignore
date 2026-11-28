@@ -227,3 +227,6 @@ __marimo__/
 
 # Internal docs
 /internal_docs
+
+# Saved quote data (import_afi --save-csv); see README
+/quotes/data/
