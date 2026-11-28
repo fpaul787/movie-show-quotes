@@ -1,0 +1,116 @@
+import tempfile
+from io import StringIO
+from pathlib import Path
+
+from django.core.management import CommandError, call_command
+from django.test import TestCase
+
+from ..models import Character, Media, Quote
+
+HEADER = "title,media_type,release_year,character,text,language,tags\n"
+ROWS = (
+    'Casablanca,MOVIE,1942,Rick Blaine,"Here\'s looking at you, kid.",en,afi-100;Classic\n'
+    "Casablanca,MOVIE,1942,Rick Blaine,We'll always have Paris.,en,afi-100\n"
+    "Love Story,movie,1970,,Love means never having to say you're sorry.,en,afi-100\n"
+)
+
+# A trimmed copy of the Wikipedia table, with the markup the parser must handle.
+AFI_WIKITEXT = """Intro text.<ref>{{cite web |url=https://example.com |title=x}}</ref>
+{| class="wikitable sortable"
+!Rank
+!Quotation
+!Character
+!Actor/Actress
+!Film
+!Year
+|-
+|2
+| "I'm gonna make him an offer he can't refuse."
+|[[Vito Corleone]]
+|[[Marlon Brando]]
+| ''{{sortname|The|Godfather|The Godfather}}''
+|1972
+|-
+|5
+| "Here's looking at you, kid."{{efn|A footnote.}}<ref>Multi-line
+reference.</ref>
+|Rick Blaine
+|[[Humphrey Bogart]]
+| ''[[Casablanca (film)|Casablanca]]''
+|1942
+|-
+|13
+| "Love means never having to say you're sorry."
+|Jennifer Cavalleri,<br>Oliver Barrett IV
+|[[Ali MacGraw]]<br>[[Ryan O'Neal]]
+| ''[[Love Story (1970 film)|Love Story]]''
+|1970
+|}
+"""
+
+
+class ImportQuotesTests(TestCase):
+    def write_csv(self, content):
+        tmp = tempfile.NamedTemporaryFile(
+            "w", suffix=".csv", delete=False, encoding="utf-8", newline=""
+        )
+        tmp.write(content)
+        tmp.close()
+        self.addCleanup(Path(tmp.name).unlink)
+        return tmp.name
+
+    def run_import(self, path, *args):
+        out = StringIO()
+        call_command("import_quotes", path, *args, stdout=out)
+        return out.getvalue()
+
+    def test_import_is_idempotent(self):
+        path = self.write_csv(HEADER + ROWS)
+        self.run_import(path)
+        self.assertEqual(Media.objects.count(), 2)
+        self.assertEqual(Character.objects.count(), 1)
+        self.assertEqual(Quote.objects.count(), 3)
+
+        quote = Quote.objects.get(text__startswith="Here's looking")
+        self.assertEqual(quote.character.name, "Rick Blaine")
+        self.assertEqual(quote.tags, ["afi-100", "classic"])
+        self.assertIsNone(Quote.objects.get(media__title="Love Story").character)
+
+        output = self.run_import(path)
+        self.assertEqual(Quote.objects.count(), 3)
+        self.assertIn("skipped 3 duplicate quotes", output)
+
+    def test_reuses_existing_media(self):
+        Media.objects.create(title="Casablanca", media_type="MOVIE", release_year=1942)
+        self.run_import(self.write_csv(HEADER + ROWS))
+        self.assertEqual(Media.objects.filter(title="Casablanca").count(), 1)
+
+    def test_dry_run_writes_nothing(self):
+        output = self.run_import(self.write_csv(HEADER + ROWS), "--dry-run")
+        self.assertIn("Would create 2 media", output)
+        self.assertFalse(Media.objects.exists())
+        self.assertFalse(Quote.objects.exists())
+
+    def test_import_afi_from_saved_wikitext(self):
+        path = self.write_csv(AFI_WIKITEXT)
+        call_command("import_afi", "--wikitext", path, stdout=StringIO(), stderr=StringIO())
+
+        godfather = Quote.objects.get(media__title="The Godfather")
+        self.assertEqual(godfather.text, "I'm gonna make him an offer he can't refuse.")
+        self.assertEqual(godfather.character.name, "Vito Corleone")
+        self.assertEqual(godfather.tags, ["afi-100"])
+        casablanca = Quote.objects.get(media__title="Casablanca")
+        self.assertEqual(casablanca.text, "Here's looking at you, kid.")
+        love_story = Quote.objects.get(media__title="Love Story")
+        self.assertIsNone(love_story.character)
+
+        out = StringIO()
+        call_command("import_afi", "--wikitext", path, stdout=out, stderr=StringIO())
+        self.assertEqual(Quote.objects.count(), 3)
+        self.assertIn("skipped 3 duplicate quotes", out.getvalue())
+
+    def test_invalid_row_aborts_whole_import(self):
+        path = self.write_csv(HEADER + ROWS + "Bad,PODCAST,soon,,,EN,\n")
+        with self.assertRaisesMessage(CommandError, "line 5"):
+            self.run_import(path)
+        self.assertFalse(Quote.objects.exists())
