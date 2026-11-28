@@ -1,6 +1,6 @@
 import csv
+from http.client import HTTPException
 from pathlib import Path
-from urllib.error import URLError
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
@@ -42,7 +42,10 @@ class Command(BaseCommand):
         else:
             try:
                 page = afi.fetch_wikitext()
-            except (URLError, KeyError, ValueError) as e:
+            # OSError covers URLError/HTTPError plus timeouts and dropped
+            # connections while reading; HTTPException covers truncated
+            # responses; KeyError/ValueError cover an unexpected API body.
+            except (OSError, HTTPException, KeyError, ValueError) as e:
                 raise CommandError(f"Could not fetch '{afi.PAGE}' from Wikipedia: {e}") from e
 
         try:

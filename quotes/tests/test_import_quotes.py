@@ -1,6 +1,9 @@
 import tempfile
+from http.client import IncompleteRead
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import URLError
 
 from django.core.management import CommandError, call_command
 from django.test import TestCase
@@ -135,6 +138,20 @@ class ImportQuotesTests(TestCase):
         for line in ("line 2: release_year", "line 3: release_year", "line 4: title", "line 5: character"):
             self.assertIn(line, message)
         self.assertFalse(Media.objects.exists())
+
+    def test_import_afi_fetch_failures_are_command_errors(self):
+        failures = (
+            TimeoutError("timed out"),  # read timeout: not wrapped in URLError
+            ConnectionResetError("reset"),
+            URLError("no route"),
+            IncompleteRead(b""),
+        )
+        for error in failures:
+            with self.subTest(error=type(error).__name__):
+                with patch("quotes.sources.afi.fetch_wikitext", side_effect=error):
+                    with self.assertRaisesMessage(CommandError, "Could not fetch"):
+                        call_command("import_afi", stdout=StringIO(), stderr=StringIO())
+        self.assertFalse(Quote.objects.exists())
 
     def test_invalid_row_aborts_whole_import(self):
         path = self.write_csv(HEADER + ROWS + "Bad,PODCAST,soon,,,EN,\n")
