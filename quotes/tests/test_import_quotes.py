@@ -109,6 +109,22 @@ class ImportQuotesTests(TestCase):
         self.assertEqual(Quote.objects.count(), 3)
         self.assertIn("skipped 3 duplicate quotes", out.getvalue())
 
+    def test_values_outside_model_field_limits_are_reported(self):
+        long_name = "x" * 256
+        path = self.write_csv(
+            HEADER
+            + "Negative,MOVIE,-1,,Text.,en,\n"
+            + "Too Late,MOVIE,40000,,Text.,en,\n"
+            + f"{long_name},MOVIE,2000,,Text.,en,\n"
+            + f"Long Character,MOVIE,2000,{long_name},Text.,en,\n"
+        )
+        with self.assertRaises(CommandError) as ctx:
+            self.run_import(path)
+        message = str(ctx.exception)
+        for line in ("line 2: release_year", "line 3: release_year", "line 4: title", "line 5: character"):
+            self.assertIn(line, message)
+        self.assertFalse(Media.objects.exists())
+
     def test_invalid_row_aborts_whole_import(self):
         path = self.write_csv(HEADER + ROWS + "Bad,PODCAST,soon,,,EN,\n")
         with self.assertRaisesMessage(CommandError, "line 5"):

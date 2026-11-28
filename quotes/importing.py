@@ -9,7 +9,7 @@ media and text already exist are skipped, so re-running is safe.
 from django.core.exceptions import ValidationError
 from django.db import connection
 
-from .models import LANGUAGE_CODE_VALIDATOR, Character, Media, Quote
+from .models import Character, Media, Quote
 
 TAG_SEPARATOR = ";"
 
@@ -21,31 +21,36 @@ def normalize_text(value):
 
 
 def parse_row(raw):
-    """Validate and normalize one row. Raises ValidationError listing every problem."""
+    """Validate and normalize one row. Raises ValidationError listing every problem.
+
+    Each value is checked with its model field's own validation (required,
+    max_length, choices, integer range, validators), because import_rows saves
+    with get_or_create/create, which skip model validation. Without this, a bad
+    value would surface as a database error halfway through the import.
+    """
 
     def get(column):
         return str(raw.get(column) or "").strip()
 
     problems = []
-    title = get("title")
-    if not title:
-        problems.append("title is required")
-    media_type = Media.normalize_media_type(get("media_type"))
-    if media_type not in Media.MediaType.values:
-        problems.append(f"unknown media_type {get('media_type')!r}")
-    try:
-        release_year = int(get("release_year"))
-    except ValueError:
-        problems.append(f"release_year {get('release_year')!r} is not a number")
-        release_year = None
-    text = normalize_text(get("text"))
-    if not text:
-        problems.append("text is required")
-    language = get("language")
-    try:
-        LANGUAGE_CODE_VALIDATOR(language)
-    except ValidationError:
-        problems.append(f"invalid language {language!r}")
+
+    def check(column, model, field_name, value):
+        try:
+            return model._meta.get_field(field_name).clean(value, None)
+        except ValidationError as e:
+            problems.extend(f"{column} {value!r}: {m}" for m in e.messages)
+            return None
+
+    title = check("title", Media, "title", get("title"))
+    media_type = check(
+        "media_type", Media, "media_type", Media.normalize_media_type(get("media_type"))
+    )
+    release_year = check("release_year", Media, "release_year", get("release_year"))
+    character = get("character")
+    if character:  # optional: a quote may have no character
+        check("character", Character, "name", character)
+    text = check("text", Quote, "text", normalize_text(get("text")))
+    language = check("language", Quote, "language", get("language"))
     if problems:
         raise ValidationError(problems)
 
@@ -56,7 +61,7 @@ def parse_row(raw):
         "title": title,
         "media_type": media_type,
         "release_year": release_year,
-        "character": get("character"),
+        "character": character,
         "text": text,
         "language": language,
         "tags": Quote.normalize_tags([t for t in tags if t.strip()]),
