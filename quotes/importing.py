@@ -102,16 +102,18 @@ def import_rows(rows):
         )
         counts["media"] += created
 
+        # Check before creating the character so a skipped row has no side
+        # effects. (If the quote exists, its media already did too.)
+        if Quote.objects.filter(media=media, text=row["text"]).exists():
+            counts["skipped"] += 1
+            continue
+
         character = None
         if row["character"]:
             character, created = Character.objects.get_or_create(
                 media=media, name=row["character"]
             )
             counts["characters"] += created
-
-        if Quote.objects.filter(media=media, text=row["text"]).exists():
-            counts["skipped"] += 1
-            continue
 
         Quote.objects.create(
             media=media,

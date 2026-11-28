@@ -80,6 +80,17 @@ class ImportQuotesTests(TestCase):
         self.assertEqual(Quote.objects.count(), 3)
         self.assertIn("skipped 3 duplicate quotes", output)
 
+    def test_skipped_duplicate_creates_no_character(self):
+        self.run_import(self.write_csv(HEADER + ROWS))
+        # Same Love Story quote, now with a character filled in.
+        path = self.write_csv(
+            HEADER + "Love Story,MOVIE,1970,Oliver Barrett IV,"
+            "Love means never having to say you're sorry.,en,afi-100\n"
+        )
+        output = self.run_import(path)
+        self.assertIn("Created 0 media, 0 characters, 0 quotes; skipped 1", output)
+        self.assertFalse(Character.objects.filter(name="Oliver Barrett IV").exists())
+
     def test_reuses_existing_media(self):
         Media.objects.create(title="Casablanca", media_type="MOVIE", release_year=1942)
         self.run_import(self.write_csv(HEADER + ROWS))
